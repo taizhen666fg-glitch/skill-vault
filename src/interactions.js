@@ -892,7 +892,7 @@ export function createGraph(canvas, options = {}) {
       <div class="ix-graph-card-title"></div>
       <div class="ix-graph-card-meta"></div>
     </div>
-    <button class="ix-graph-card-open"></button>
+    <button class="ix-graph-card-copy">复制</button><button class="ix-graph-card-open"></button>
     <button class="ix-graph-card-close" aria-label="关闭">×</button>`;
   parent?.appendChild(card);
   const cardTitle = card.querySelector('.ix-graph-card-title');
@@ -919,6 +919,7 @@ export function createGraph(canvas, options = {}) {
   }
   const darkMQ = matchMedia('(prefers-color-scheme: dark)');
   darkMQ.addEventListener?.('change', () => { colors = readColors(); schedule(); }, { signal });
+  new MutationObserver(()=>{colors=readColors();schedule();}).observe(document.documentElement,{attributes:true,attributeFilter:['data-theme']});
 
   const radiusOf = n => n.kind === 'category'
     ? 10 + Math.min(9, Math.sqrt(n.count || 1) * 2.2)
@@ -1009,11 +1010,17 @@ export function createGraph(canvas, options = {}) {
         let d2 = dx * dx + dy * dy;
         if (d2 < 1) { dx = Math.random() - .5; dy = Math.random() - .5; d2 = 1; }
         if (d2 > 420 * 420) continue;
-        const f = (a.kind === 'category' || b.kind === 'category' ? 2600 : 1500) / d2;
+        const f = (a.kind === 'category' || b.kind === 'category' ? 5200 : 3200) / d2;
         const d = Math.sqrt(d2);
         const fx = dx / d * f, fy = dy / d * f;
         a.vx += fx; a.vy += fy; b.vx -= fx; b.vy -= fy;
       }
+    }
+    // 碰撞分离：保证最小间距，节点不重叠
+    for (let i=0;i<nodes.length;i++) for(let j=i+1;j<nodes.length;j++){
+      const a=nodes[i],b=nodes[j]; let dx=b.x-a.x,dy=b.y-a.y; let d=Math.hypot(dx,dy)||.01;
+      const min=radiusOf(a)+radiusOf(b)+34;
+      if(d<min){const push=(min-d)/2; dx/=d; dy/=d; if(!a.fx){a.x-=dx*push;a.y-=dy*push;} if(!b.fx){b.x+=dx*push;b.y+=dy*push;}}
     }
     // 边弹簧
     for (const e of edges) {
@@ -1055,7 +1062,8 @@ export function createGraph(canvas, options = {}) {
       ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); ctx.stroke();
     }
 
-    for (const n of nodes) {
+    const drawnLabels=[];
+    for (const n of [...nodes].sort((a,b)=>(b.kind==='category')-(a.kind==='category'))) {
       const r = radiusOf(n);
       const dim = (lit && !lit.has(n.id)) || (searchIds && !searchIds.has(n.id));
       ctx.globalAlpha = dim ? 0.28 : 1;
@@ -1084,14 +1092,17 @@ export function createGraph(canvas, options = {}) {
         ctx.fillText(String(n.count), n.x, n.y + 0.5);
       }
       // 标签：分类常显；skill 缩太小时隐藏（选中/邻居除外）
-      const showLabel = n.kind === 'category' || view.scale > 0.72 ||
-        (lit && lit.has(n.id)) || searchIds?.has(n.id);
+      const showLabel = n.kind === 'category' || view.scale > 1.15 ||
+        (lit && lit.has(n.id)) || searchIds?.has(n.id) || nodes.length<=14;
       if (showLabel) {
         const label = n.label.length > 16 ? n.label.slice(0, 15) + '…' : n.label;
         ctx.font = `${n.kind === 'category' ? '600 ' : ''}12px system-ui, "PingFang SC", sans-serif`;
+        const w=ctx.measureText(label).width, rect={x:n.x-w/2,y:n.y-r-19,w,h:14};
+        const clash=drawnLabels.some(o=>rect.x<o.x+o.w&&rect.x+rect.w>o.x&&rect.y<o.y+o.h&&rect.y+rect.h>o.y);
+        if(!clash||n.id===selectedId||n.id===hoverId){drawnLabels.push(rect);
         ctx.textAlign = 'center'; ctx.textBaseline = 'bottom';
         ctx.fillStyle = colors.text;
-        ctx.fillText(label, n.x, n.y - r - 5);
+        ctx.fillText(label, n.x, n.y - r - 5);}
       }
       ctx.globalAlpha = 1;
     }
@@ -1137,7 +1148,7 @@ export function createGraph(canvas, options = {}) {
   /* ---- 信息卡 ---- */
   function showCard(node) {
     cardTitle.textContent = node.label;
-    cardMeta.textContent = node.meta ||
+    cardMeta.textContent = node.description || node.meta ||
       (node.kind === 'category' ? `分类 · ${node.count ?? 0} 件 Skill` : 'Skill');
     cardOpen.textContent = node.kind === 'category' ? '进入分类' : '看详情';
     card.style.display = 'flex';
@@ -1151,6 +1162,9 @@ export function createGraph(canvas, options = {}) {
     card.style.display = 'none';
     schedule();
   }
+  card.querySelector('.ix-graph-card-copy').addEventListener('click', async () => {
+    const n=byId.get(selectedId); if(n) { await copyText(n.copyText||n.label); showToast('已复制'); }
+  }, { signal });
   cardOpen.addEventListener('click', () => {
     const n = byId.get(selectedId);
     if (n) options.onNodeOpen?.(publicNode(n));
@@ -2088,10 +2102,16 @@ export function showCategoryManager({ categories, onAdd, onRename, onDelete } = 
  * kind 仍只有 'category'|'skill'（标签节点算 category 样式），
  * meta 给信息卡用。点标签节点时靠 id 前缀区分。
  */
-export function buildGraphData(skills, { mode = 'category' } = {}) {
-  const skillNodes = skills.map(s => ({
+export function buildGraphData(skills, { mode = 'category', expandedCats = null } = {}) {
+  // 分级展开：子技能不平铺（合集单节点）；skill 多时默认只一级分类+合集/收藏，点分类展开
+  const top = skills.filter(s=>!s.parent_id);
+  const many = top.length>40 && !expandedCats;
+  const shown = many ? top.filter(s=>s.is_collection||s.favorite) : top;
+  const skillNodes = shown.map(s => ({
     id: s.id, label: s.name, kind: 'skill',
-    meta: `${s.type} · ${s.category}/${s.subcategory}`,
+    description: s.scene||s.description||'',
+    copyText: s.install_cmd||s.content||s.name,
+    meta: `${s.type} · ${s.category}/${s.subcategory}${s.is_collection?' · 合集':''}`,
   }));
   const groupNodes = new Map();
   const edges = [];
@@ -2100,7 +2120,7 @@ export function buildGraphData(skills, { mode = 'category' } = {}) {
     groupNodes.get(id).count++;
     return id;
   };
-  for (const s of skills) {
+  for (const s of shown) {
     if (mode === 'tag') {
       const tags = s.tags?.length ? s.tags : ['未打标签'];
       for (const tag of tags) {
@@ -2112,6 +2132,7 @@ export function buildGraphData(skills, { mode = 'category' } = {}) {
       edges.push({ source: id, target: s.id });
     }
   }
+  if (many && mode!=='tag') for(const s of top) if(!shown.includes(s)) ensureGroup('cat:'+s.category,s.category,'分类');
   // meta 带上件数
   for (const g of groupNodes.values()) g.meta = `${g.meta} · ${g.count} 件 Skill`;
   return { nodes: [...groupNodes.values(), ...skillNodes], edges };

@@ -347,6 +347,21 @@ export function extractTags({ name = '', description = '', text = '', tags = [],
   return out;
 }
 
+
+/* 场景：一句话适用场景 + 中文场景词/同义词，供模糊搜索（搜“做视频”命中） */
+export const SCENE_SYNONYMS = {
+  '做视频':['视频','剪辑','短片','vlog','动画'], '声音克隆':['语音合成','克隆声音','tts','配音'],
+  '保留格式':['保留原格式','改版','文档修订','ppt','word','办公文档'], '写文案':['文案','写作','文章'],
+  '做图':['图片','生图','海报','设计'], '编程':['代码','开发','debug','api'], '整理skill':['skill管理','技能管理','合集'],
+};
+export function extractScene({name='',description='',category='',subcategory='',tags=[]}={}) {
+  const hay=`${name} ${description} ${category} ${subcategory} ${(tags||[]).join(' ')}`.toLowerCase();
+  const kw=new Set([category,subcategory,...(tags||[])].filter(Boolean));
+  for(const [scene,words] of Object.entries(SCENE_SYNONYMS)) if(words.some(w=>hay.includes(w.toLowerCase()))||hay.includes(scene)) {kw.add(scene); words.forEach(w=>kw.add(w));}
+  const scene = description ? `适用于${subcategory||category}：${description.slice(0,60)}` : `适用于${category}/${subcategory}场景`;
+  return {scene, scene_keywords:[...kw].slice(0,16)};
+}
+
 /* ------------------------------------------------------------------ 主入口 */
 
 /**
@@ -420,6 +435,7 @@ export function recognize(input = '') {
     category: cls.category, subcategory: cls.subcategory,
   });
   const installCommand = obj.installCommand || obj.install_cmd || extractInstallCommand(rawText);
+  const sceneInfo = extractScene({name,description,category:cls.category,subcategory:cls.subcategory,tags});
 
   return {
     name,
@@ -429,6 +445,8 @@ export function recognize(input = '') {
     description,
     tags,
     installCommand,
+    scene: obj.scene || sceneInfo.scene,
+    scene_keywords: obj.scene_keywords?.length ? obj.scene_keywords : sceneInfo.scene_keywords,
     sourceUrl,
     confidence: cls.confidence,
     reasons: [...reasons, ...cls.reasons],
@@ -480,6 +498,13 @@ export function makeSkill(partial = {}) {
     install_cmd: recognized.installCommand,
     content: p.content || '',
     tags: recognized.tags,
+    scene: p.scene || recognized.scene,
+    scene_keywords: p.scene_keywords?.length ? p.scene_keywords : recognized.scene_keywords,
+    favorite: !!p.favorite, pinned: !!p.pinned,
+    parent_id: p.parent_id || null,
+    is_collection: !!(p.is_collection || recognized.type==='合集'),
+    child_count: p.child_count || 0,
+    triggers: p.triggers || [], files: p.files || [], history: p.history || [],
     created_at: p.created_at || now,
     updated_at: p.updated_at || now,
     // camelCase 别名（非入库字段）

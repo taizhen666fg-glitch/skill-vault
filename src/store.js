@@ -17,7 +17,7 @@ export const EXPORT_VERSION = 1;
 const SEED_TIME = '2026-12-25T00:00:00.000Z';
 const seed = (n, fields) => ({
   id: `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`,
-  source_url: '', install_cmd: '', content: '', tags: [],
+  source_url: '', install_cmd: '', content: '', tags: [], favorite:false, scene:'', scene_keywords:[], parent_id:null, is_collection:false, child_count:0, triggers:[], files:[], history:[],
   created_at: SEED_TIME, updated_at: SEED_TIME,
   ...fields,
 });
@@ -27,7 +27,7 @@ export const SEED_SKILLS = [
     name: 'documents_revision_preservation', type: 'Agent Skill',
     category: '办公', subcategory: '文档修订',
     description: '修订已有 PPT/文档时保留原有素材（竞品图、包装、海报、logo 不擅自删改），并逐条核对每处修改。',
-    tags: ['文档', 'PPT', '修订'],
+    tags: ['文档', 'PPT', '修订'], favorite:true, pinned:true, scene:'改 PPT/Word 时保留原格式、竞品图、包装、海报和 logo', scene_keywords:['保留原格式','改版','Word','办公文档','PPT','保留格式'],
   }),
   seed(2, {
     name: 'ui-ux-pro-max-skill', type: 'Agent Skill',
@@ -39,25 +39,25 @@ export const SEED_SKILLS = [
     name: 'anthropics/skills', type: '合集',
     category: 'AI模型', subcategory: 'Skill合集',
     description: 'Anthropic 官方 Agent Skills 合集仓库。',
-    tags: ['Claude', 'Skill', '合集'],
+    tags: ['Claude', 'Skill', '合集'], is_collection:true, scene:'找官方 Agent Skill 时翻合集', scene_keywords:['合集','整理skill','skill管理'],
   }),
   seed(4, {
     name: 'google/skills', type: '合集',
     category: 'AI模型', subcategory: 'Skill合集',
     description: 'Google 的 Agent Skills 合集仓库。',
-    tags: ['Gemini', 'Skill', '合集'],
+    tags: ['Gemini', 'Skill', '合集'], is_collection:true, scene:'找 Google 官方 Skill 时翻合集', scene_keywords:['合集','整理skill'],
   }),
   seed(5, {
     name: 'agentic-awesome-skills', type: '合集',
     category: 'AI模型', subcategory: 'Skill合集',
     description: 'Awesome 风格的 Agent Skills 大合集（GitHub 项目，具体链接待补）。',
-    tags: ['Agent', 'Skill', '合集', 'GitHub'],
+    tags: ['Agent', 'Skill', '合集', 'GitHub'], is_collection:true, child_count:3800, scene:'大合集里按场景找现成 Skill', scene_keywords:['合集','3800+','整理skill'],
   }),
   seed(6, {
     name: 'GPT-SoVITS', type: '开源项目',
     category: '音频', subcategory: '声音克隆',
     description: '少样本语音合成/声音克隆开源项目（bilibili 仓库，具体链接待补）。',
-    tags: ['语音合成', '声音克隆', '开源'],
+    tags: ['语音合成', '声音克隆', '开源'], scene:'做视频配音、克隆声音时用', scene_keywords:['声音克隆','做视频','配音','TTS'],
   }),
   seed(7, {
     name: 'WinRust', type: '开源项目',
@@ -114,7 +114,8 @@ const storage = {
 /** 入库字段白名单：剥掉 classify 附带的别名/置信度等临时字段，与 schema.sql 对齐。 */
 const SKILL_FIELDS = ['id', 'name', 'type', 'category', 'subcategory', 'description',
   'source_url', 'install_cmd', 'content', 'tags', 'created_at', 'updated_at',
-  'use_count', 'last_used_at', 'deleted_at', 'source_updated_at', 'update_available'];
+  'use_count', 'last_used_at', 'deleted_at', 'source_updated_at', 'update_available',
+  'favorite','pinned','scene','scene_keywords','parent_id','is_collection','child_count','triggers','files','history'];
 
 export function toRecord(skill) {
   const out = {};
@@ -130,6 +131,14 @@ export function toRecord(skill) {
   out.install_cmd = out.install_cmd || skill?.installCommand || '';
   out.content = out.content || '';
   out.tags = Array.isArray(out.tags) ? out.tags.filter(Boolean) : [];
+  out.favorite = !!out.favorite; out.pinned = !!out.pinned;
+  out.scene = out.scene || ''; out.scene_keywords = Array.isArray(out.scene_keywords)?out.scene_keywords:[];
+  out.parent_id = out.parent_id || null;
+  out.is_collection = !!(out.is_collection || out.type==='合集');
+  out.child_count = out.child_count || 0;
+  out.triggers = Array.isArray(out.triggers)?out.triggers:[];
+  out.files = Array.isArray(out.files)?out.files:[];
+  out.history = Array.isArray(out.history)?out.history:[];
   const now = new Date().toISOString();
   out.created_at = out.created_at || now;
   out.updated_at = out.updated_at || now;
@@ -256,11 +265,11 @@ export function countByCategory(skills) {
  * 电脑 <-> 手机同步就靠这个：导出 JSON 文件发到另一台，导入时按 id 合并、
  * updated_at 新的赢，所以两边各改各的也不会互相覆盖丢数据。
  */
-export function exportJSON(skills) {
+export function exportJSON(skills, ideas) {
   const list = (Array.isArray(skills) ? skills : local.load()).map(toRecord);
   return JSON.stringify({
     app: EXPORT_APP, version: EXPORT_VERSION,
-    exported_at: new Date().toISOString(), count: list.length, skills: list,
+    exported_at: new Date().toISOString(), count: list.length, skills: list, ideas: Array.isArray(ideas)?ideas:loadIdeas(),
   }, null, 2);
 }
 
@@ -278,6 +287,7 @@ export function importJSON(text, { mode = 'merge' } = {}) {
   let parsed;
   try { parsed = JSON.parse(text); } catch { throw new Error('导入失败：不是有效的 JSON 文件'); }
   const incoming = Array.isArray(parsed) ? parsed : parsed?.skills;
+  if (Array.isArray(parsed?.ideas)) mergeIdeas(parsed.ideas);
   if (!Array.isArray(incoming)) throw new Error('导入失败：文件里没有 skills 列表');
   const records = incoming
     .filter((s) => s && typeof s === 'object' && (s.name || s.id))
@@ -299,3 +309,9 @@ export function importJSON(text, { mode = 'merge' } = {}) {
   local.save(skills);
   return { skills, added, updated, skipped };
 }
+
+/* 灵感：想开发的 Skill 想法 + 树状图节点，本地存，导出/Gist 一并同步 */
+export const IDEAS_KEY='skillvault.ideas.v1';
+export function loadIdeas(){ try{const v=JSON.parse(storage.get(IDEAS_KEY)||'[]');return Array.isArray(v)?v:[]}catch{return[]} }
+export function saveIdeas(ideas){ storage.set(IDEAS_KEY, JSON.stringify(ideas||[])); }
+export function mergeIdeas(incoming){ const by=new Map(loadIdeas().map(i=>[i.id,i])); for(const i of incoming||[]){const c=by.get(i.id); if(!c||String(i.updated_at||'')>=String(c.updated_at||''))by.set(i.id,i);} const out=[...by.values()]; saveIdeas(out); return out; }
