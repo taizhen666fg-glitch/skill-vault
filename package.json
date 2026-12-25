@@ -1,7 +1,7 @@
 {
   "name": "skill-vault",
-  "version": "1.0.0",
-  "description": "Skill 仓库：分类、图谱、入库、GitHub Gist 私密同步的开源 app",
+  "version": "1.1.0",
+  "description": "Skill 仓库：仓库/入库/图谱/灵感，合集子技能、场景搜索、GitHub Gist 私密同步",
   "license": "MIT",
   "type": "module",
   "main": "electron/main.cjs",
