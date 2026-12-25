@@ -66,8 +66,7 @@ jobs:
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: 21
-      - uses: android-actions/setup-android@v3
+            java-version: 17
       - run: npm ci
       - run: |
           npm run build
