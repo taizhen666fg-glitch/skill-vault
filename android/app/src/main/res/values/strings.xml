@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">SkillVault</string>
+    <string name="title_activity_main">SkillVault</string>
+    <string name="package_name">com.skillvault.app</string>
+    <string name="custom_url_scheme">com.skillvault.app</string>
+</resources>
