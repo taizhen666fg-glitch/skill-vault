@@ -3,7 +3,8 @@
 import './style.css';
 import { TAXONOMY } from './taxonomy.js';
 import { makeSkill, parseSkillMd, recognize } from './classify.js';
-import { supabase, local, syncWithCloud, pushSkill, deleteCloud, exportJSON, exportFilename, importJSON } from './store.js';
+import { local, exportJSON, exportFilename, importJSON } from './store.js';
+import { gistConfig, gistSync, GIST_FILENAME } from './gist-sync.js';
 import {
   showToast, deleteWithUndo, bindSheet, bindSearch, filterByQuery, highlightHTML,
   createGraph, buildGraphData, createSegmentedControl, bindGraphSearch,
@@ -15,15 +16,14 @@ import {
 
 const app = document.getElementById('app');
 let skills = local.load();
-let user = null;
 let view = 'categories'; // categories | graph | add
 let path = []; // [] 大类, [大类], [大类, 小分类], ['__all__'], ['__recent__'], ['__trash__']
 let detailId = null;
-let showLogin = false;
+let showSync = false;
 let graphMode = 'category';
 let graph = null;
 let query = '';
-let syncText = supabase ? '未登录' : '本地模式';
+let syncText = gistConfig.token ? 'Gist 同步已开启' : '本地模式 · 点我同步';
 let customCategories = JSON.parse(localStorage.getItem('skillvault.customCats') || '[]');
 
 const alive = () => skills.filter(s => !s.deleted_at);
@@ -37,35 +37,40 @@ function taxonomyWithCustom() {
   return t;
 }
 
-// ---------- 同步（云端预留 + 文件导入导出） ----------
+// ---------- 同步（GitHub Gist 私密同步 + 本地 JSON 备份） ----------
 async function doSync() {
-  if (!supabase || !user) { openSyncSheet(); return; }
+  if (!gistConfig.token) { showSync = true; render(); return; }
   syncText = '同步中…'; render();
   try {
-    const r = await syncWithCloud(alive(), user.id);
-    const trash = trashed();
-    skills = [...r.skills, ...trash]; save();
+    const r = await gistSync({
+      localSkills: skills,
+      makePayload: (list) => JSON.parse(exportJSON(list)),
+      parsePayload: (text) => JSON.parse(text).skills || [],
+    });
+    skills = r.skills; save();
     syncText = '已同步 ' + new Date().toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' });
-  } catch (e) { syncText = '同步失败'; showToast('同步失败：' + e.message); }
+    showToast('已和 GitHub Gist 同步');
+  } catch (e) { syncText = '同步失败'; showToast(e.message); }
   render();
 }
-function openSyncSheet() {
-  showSyncSheet({
-    statusText: supabase
-      ? (user ? `已登录 ${user.email}，电脑手机同一份仓库` : '还没登录。先用文件导入导出同步，或登录邮箱开云同步。')
-      : '本地模式：导出备份文件，另一台设备导入，就同步了。以后填 Supabase 配置可开邮箱云同步。',
-    exportFilename: exportFilename(),
-    onExport: () => exportJSON(skills),
-    onImport: async (text) => {
-      try {
-        const r = importJSON(text, { mode: 'merge' });
-        skills = r.skills; render();
-        showIngestResult(r);
-      } catch (e) { showToast(e.message); }
-    },
-  });
-  // 登录入口收进同步 sheet 之后：未登录且配了 Supabase 时给登录按钮
-  if (supabase && !user) setTimeout(() => { showLogin = true; render(); }, 50);
+function openSyncSheet() { showSync = true; render(); }
+function syncView() {
+  const last = gistConfig.lastSync ? new Date(gistConfig.lastSync).toLocaleString('zh-CN') : '还没同步过';
+  return `<div class="sheet-wrap" id="syncWrap"><div class="sheet" id="syncSheet">
+    <button class="ghost" id="closeSync">‹ 返回</button>
+    <h2>同步与备份</h2>
+    <p>不用注册账号。数据默认只存本机；填你自己的 GitHub Token（仅需 gist 权限），
+    就会在你账号下自动建一个私密 Gist（${GIST_FILENAME}），电脑手机填同一个 Token 即可双向同步。
+    Token 只存在这台设备上，不上传到任何第三方服务器。</p>
+    <p class="card-meta">上次同步：${esc(last)}${gistConfig.gistId ? ' · 已关联私密 Gist' : ''}</p>
+    <input id="gistToken" type="password" placeholder="GitHub Personal Access Token（gist 权限）" value="${esc(gistConfig.token)}" autocomplete="off" />
+    <button class="primary" id="gistSyncBtn">保存 Token 并立即同步</button>
+    ${gistConfig.token ? '<button class="ghost" id="gistClearBtn">清除本机 Token</button>' : ''}
+    <p class="card-meta">Token 申请：GitHub 头像 → Settings → Developer settings → Personal access tokens → Tokens (classic) → Generate new token，只勾 gist。</p>
+    <h2>本地备份</h2>
+    <button class="ghost" id="exportBtn">一键导出 JSON 备份</button>
+    <label class="ghost btn">一键导入 JSON 备份<input type="file" id="importInput" accept=".json,application/json" hidden /></label>
+  </div></div>`;
 }
 
 // ---------- 入库 ----------
@@ -78,11 +83,11 @@ function commitIngest(confirmed) {
         skills[i] = { ...skills[i], ...skill, id: skills[i].id,
           use_count: skills[i].use_count, last_used_at: skills[i].last_used_at,
           deleted_at: null, updated_at: new Date().toISOString() };
-        pushSkill(skills[i], user?.id); updated++; continue;
+        updated++; continue;
       }
     }
     const s = { ...skill, deleted_at: null };
-    skills.push(s); pushSkill(s, user?.id); added++;
+    skills.push(s); added++;
   }
   save(); render();
   showIngestResult({ added, updated, skipped: 0 });
@@ -192,13 +197,13 @@ function trashSkill(s) {
   deleteWithUndo({
     message: `「${s.name}」已进回收站`,
     onUndo: () => { Object.assign(s, prev); save(); render(); },
-    onCommit: () => { deleteCloud(s.id, user?.id); },
+    onCommit: () => {},
   });
 }
 function restoreSkill(s) { s.deleted_at = null; save(); render(); showToast('已恢复'); }
 function purgeSkill(s) {
   skills = skills.filter(x => x.id !== s.id); save(); render();
-  deleteCloud(s.id, user?.id); showToast('已彻底删除');
+  showToast('已彻底删除');
 }
 
 // ---------- 视图 ----------
@@ -207,7 +212,6 @@ function header() {
   return `<header>
     <div class="title">Skill 仓库</div>
     <div class="sync" id="syncBtn" title="同步 / 备份">${esc(syncText)}${upd ? ` · ${upd} 件有新版` : ''}</div>
-    ${supabase ? (user ? `<button class="ghost" id="logoutBtn">退出</button>` : `<button class="ghost" id="loginBtn">邮箱登录</button>`) : ''}
   </header>`;
 }
 function nav() {
@@ -324,23 +328,11 @@ function detailView(s) {
   </div></div>`;
 }
 
-function loginView() {
-  return `<div class="sheet-wrap" id="loginWrap"><div class="sheet" id="loginSheet">
-    <button class="ghost" id="closeLogin">‹ 返回</button>
-    <h2>邮箱登录</h2>
-    <p>登录后电脑和手机共用同一份仓库。没账号先注册，邮箱会收到确认信（看 Supabase 设置）。</p>
-    <input id="email" type="email" placeholder="邮箱" autocomplete="email" />
-    <input id="password" type="password" placeholder="密码" autocomplete="current-password" />
-    <button class="primary" id="doLogin">登录</button>
-    <button class="ghost" id="doSignup">注册新账号</button>
-  </div></div>`;
-}
-
 function render() {
   if (graph) { graph.destroy(); graph = null; }
   app.innerHTML = header() +
     (view === 'categories' ? categoriesView() : view === 'graph' ? graphView() : addView()) +
-    nav() + (detail() ? detailView(detail()) : '') + (showLogin ? loginView() : '');
+    nav() + (detail() ? detailView(detail()) : '') + (showSync ? syncView() : '');
   bind();
   const main = app.querySelector('main');
   if (main) { animatePageIn(main, { direction: 'fade' }); staggerIn(main, '.row, .card'); }
@@ -450,23 +442,31 @@ function bind() {
     if ($('askClaude')) $('askClaude').onclick = () => askClaude(s);
     if ($('delBtn')) $('delBtn').onclick = () => trashSkill(s);
   }
-  if ($('syncBtn')) $('syncBtn').onclick = doSync;
-  if ($('loginBtn')) $('loginBtn').onclick = () => { showLogin = true; render(); };
-  if ($('logoutBtn')) $('logoutBtn').onclick = async () => { await supabase.auth.signOut(); user = null; syncText = '未登录'; render(); };
-  if (showLogin && $('loginWrap')) {
-    bindSheet($('loginWrap'), $('loginSheet'), { onClose: () => { showLogin = false; render(); } });
-    if ($('closeLogin')) $('closeLogin').onclick = () => { showLogin = false; render(); };
-    const auth = async mode => {
-      const email = $('email').value.trim(), password = $('password').value;
-      const { data, error } = mode === 'up'
-        ? await supabase.auth.signUp({ email, password })
-        : await supabase.auth.signInWithPassword({ email, password });
-      if (error) { showToast(error.message); return; }
-      if (mode === 'up' && !data.session) { showToast('注册成功，去邮箱点确认信再登录'); return; }
-      user = data.user; showLogin = false; showToast('登录成功'); doSync();
+  if ($('syncBtn')) $('syncBtn').onclick = () => { showSync = true; render(); };
+  if (showSync && $('syncWrap')) {
+    bindSheet($('syncWrap'), $('syncSheet'), { onClose: () => { showSync = false; render(); } });
+    if ($('closeSync')) $('closeSync').onclick = () => { showSync = false; render(); };
+    if ($('gistSyncBtn')) $('gistSyncBtn').onclick = async () => {
+      gistConfig.token = $('gistToken').value.trim();
+      if (!gistConfig.token) { showToast('先填 Token'); return; }
+      showSync = false; await doSync();
     };
-    if ($('doLogin')) $('doLogin').onclick = () => auth('in');
-    if ($('doSignup')) $('doSignup').onclick = () => auth('up');
+    if ($('gistClearBtn')) $('gistClearBtn').onclick = () => {
+      gistConfig.clear(); syncText = '本地模式 · 点我同步'; render(); showToast('已清除本机 Token');
+    };
+    if ($('exportBtn')) $('exportBtn').onclick = () => {
+      const blob = new Blob([exportJSON(skills)], { type: 'application/json' });
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(blob); a.download = exportFilename(); a.click();
+      URL.revokeObjectURL(a.href); showToast('已导出备份');
+    };
+    if ($('importInput')) $('importInput').onchange = async e => {
+      const f = e.target.files[0]; if (!f) return;
+      try {
+        const r = importJSON(await f.text(), { mode: 'merge' });
+        skills = r.skills; showSync = false; render(); showIngestResult(r);
+      } catch (err) { showToast(err.message); }
+    };
   }
 }
 function bindDetailClicks() {
@@ -480,7 +480,7 @@ function changeCategory(s) {
     onPick: ({ category, subcategory }) => {
       s.category = category; s.subcategory = subcategory;
       s.updated_at = new Date().toISOString();
-      save(); pushSkill(s, user?.id); render(); showToast('已改分类');
+      save(); render(); showToast('已改分类');
     },
   });
 }
@@ -504,12 +504,10 @@ document.addEventListener('keydown', (e) => {
 (async () => {
   render();
   checkUpdates(true);
-  if (supabase) {
-    const { data } = await supabase.auth.getSession();
-    user = data.session?.user || null;
-    if (user) doSync(); else { syncText = '未登录'; render(); }
-    supabase.auth.onAuthStateChange((_e, session) => { user = session?.user || null; });
-    setInterval(() => { if (user) doSync(); }, 30000);
-    document.addEventListener('visibilitychange', () => { if (!document.hidden && user) doSync(); });
-  }
+  if (gistConfig.token) doSync();
 })();
+
+// PWA：注册 Service Worker（仅 http/https，Electron file:// 与 Capacitor 原生环境跳过）
+if ('serviceWorker' in navigator && /^https?:$/.test(location.protocol)) {
+  window.addEventListener('load', () => navigator.serviceWorker.register('./sw.js').catch(() => {}));
+}

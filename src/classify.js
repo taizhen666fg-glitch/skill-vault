@@ -5,7 +5,7 @@
 //   sourceUrl, confidence (0~1), reasons: string[]   // reasons 给 UI 展示"为什么这样分"
 // }
 // 兼容旧接口：classify(text)、detectType(text,url)、parseSkillMd(content,fallback)、makeSkill(partial)。
-// makeSkill 产出的是入库/云端 schema 字段（source_url / install_cmd / updated_at），与 supabase/schema.sql 对齐。
+// makeSkill 产出的是入库/云端 schema 字段（source_url / install_cmd / updated_at），与导出 JSON 格式对齐。
 //
 // 保守原则：
 // - 安装命令只从用户提供的文本里"摘"，绝不凭链接/名称编造（摘不到就留空）。
@@ -450,7 +450,7 @@ export function newId() {
 }
 
 /**
- * 把任意 partial 补全成可入库的 skill（字段与 supabase/schema.sql 一致）。
+ * 把任意 partial 补全成可入库的 skill（字段与导出 JSON 格式一致）。
  * partial 可带 content（SKILL.md 原文）；没给 name/description 时会先 parseSkillMd。
  * 同时附带 camelCase 别名 installCommand/sourceUrl，方便新 UI 用（入库前 store 会剥掉）。
  */

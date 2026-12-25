@@ -1,7 +1,7 @@
 {
   "name": "skill-vault",
-  "version": "0.1.0",
-  "description": "Skill 仓库：分类、图谱、入库、双端同步的开源 app",
+  "version": "1.0.0",
+  "description": "Skill 仓库：分类、图谱、入库、GitHub Gist 私密同步的开源 app",
   "license": "MIT",
   "type": "module",
   "main": "electron/main.cjs",
@@ -13,11 +13,12 @@
     "dist:win": "vite build && electron-builder --win nsis portable",
     "dist:win:zip": "vite build && electron-builder --win zip",
     "cap:sync": "vite build && cap sync",
-    "android:apk": "vite build && cap sync android && cd android && ./gradlew assembleDebug"
+    "android:apk": "vite build && cap sync android && cd android && ./gradlew assembleDebug",
+    "dist:mac": "vite build && electron-builder --mac dmg",
+    "dist:all": "vite build && electron-builder --win nsis portable --mac dmg"
   },
   "dependencies": {
-    "@capacitor/core": "^6.2.0",
-    "@supabase/supabase-js": "^2.45.0"
+    "@capacitor/core": "^6.2.0"
   },
   "devDependencies": {
     "@capacitor/android": "^6.2.0",
@@ -39,7 +40,8 @@
         "nsis",
         "portable"
       ],
-      "signAndEditExecutable": false
+      "signAndEditExecutable": false,
+      "icon": "public/icons/icon-512.png"
     },
     "nsis": {
       "oneClick": false,
@@ -47,6 +49,17 @@
     },
     "directories": {
       "output": "release"
+    },
+    "mac": {
+      "target": [
+        "dmg"
+      ],
+      "category": "public.app-category.productivity",
+      "identity": null,
+      "icon": "public/icons/icon-512.png"
+    },
+    "dmg": {
+      "title": "SkillVault"
     }
   },
   "author": "Taizhen"
