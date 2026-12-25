@@ -10,12 +10,12 @@
     "build": "vite build",
     "preview": "vite preview",
     "electron": "electron .",
-    "dist:win": "vite build && electron-builder --win nsis portable",
-    "dist:win:zip": "vite build && electron-builder --win zip",
+    "dist:win": "vite build && electron-builder --win nsis portable --publish never",
+    "dist:win:zip": "vite build && electron-builder --win zip --publish never",
     "cap:sync": "vite build && cap sync",
     "android:apk": "vite build && cap sync android && cd android && ./gradlew assembleDebug",
-    "dist:mac": "vite build && electron-builder --mac dmg",
-    "dist:all": "vite build && electron-builder --win nsis portable --mac dmg"
+    "dist:mac": "vite build && electron-builder --mac dmg --publish never",
+    "dist:all": "vite build && electron-builder --win nsis portable --mac dmg --publish never"
   },
   "dependencies": {
     "@capacitor/core": "^6.2.0"
