@@ -36,7 +36,9 @@ jobs:
         with:
           distribution: temurin
           java-version: 17
-        - run: npm ci
+      - name: Accept licenses
+        run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses || true
+      - run: npm ci
       - run: |
           npm run build
           npx cap add android || true
